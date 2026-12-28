@@ -1,74 +1,77 @@
 # cronflow
 
-Scheduler ala Airflow yang ringan: satu binary Rust, SQLite, UI bawaan. Job ditulis di YAML, dan tiap task menjalankan program apa saja (bash, Python, Go, dan lainnya).
+A lightweight, Airflow-style scheduler: one Rust binary, SQLite, and a built-in web UI. Jobs are written in YAML, and each task runs any program you like (Bash, Python, Go, and so on).
 
 ```bash
 cargo build --release
-./target/release/cronflow check   # validasi semua job
+./target/release/cronflow check   # validate every job
 ./target/release/cronflow serve   # http://127.0.0.1:8080
 ```
 
-Jalankan dari folder project ini, atau set `CRONFLOW_HOME`. Butuh `bash` (macOS/Linux).
+Run it from the project folder, or set `CRONFLOW_HOME`. Requires `bash` (macOS or Linux). The bundled examples also use Python 3 and Go.
 
-## Struktur
+## Layout
 
 ```
-cronflow.yaml        config dan env pusat
-jobs/nama.yaml       job satu file
-jobs/nama/job.yaml   job dengan script sendiri di folder yang sama
-shared/              kode bersama, otomatis ada di PATH dan PYTHONPATH
-data/                database, log, dan secret.key (jangan di-commit, tapi backup)
+cronflow.yaml        central config and environment
+jobs/name.yaml       a single-file job
+jobs/name/job.yaml   a job with its own scripts next to it
+shared/              shared code, already on PATH and PYTHONPATH
+data/                database, logs and secret.key (don't commit it, do back it up)
 ```
 
-Perubahan YAML terbaca otomatis dalam beberapa detik. Job yang salah tulis tampil sebagai error di halaman utama.
+YAML changes are picked up within a few seconds; only `host` and `port` need a restart. A job file with a mistake is shown as an error on the home page.
 
-## Menulis job
+## Writing a job
 
 ```yaml
-description: Laporan harian
-schedule: "0 7 * * *"        # cron atau @daily; hapus kalau hanya manual
-timezone: Asia/Jakarta       # default dari cronflow.yaml
+description: Daily report
+schedule: "0 7 * * *"        # cron or @daily; leave it out for manual-only jobs
+timezone: Asia/Jakarta       # defaults to the one in cronflow.yaml
 max_active_runs: 1
-catchup: false               # true: jalankan semua jadwal yang terlewat saat server mati
+catchup: false               # true: run every slot missed while the server was down
 env:
   DB_PASSWORD: "{{ var.db_password }}"
 defaults: {retries: 2, retry_delay: 1m, timeout: 30m}
 on:
-  task_failure: slack.py     # juga ada job_failure dan job_success; "" untuk mematikan
+  task_failure: slack.py     # also job_failure and job_success; "" turns one off
 
 tasks:
   extract:
     run: python3 extract.py
   load:
     run: go run load.go
-    depends_on: extract      # atau [a, b]
+    depends_on: extract      # or [a, b]
   cleanup:
     run: rm -rf tmp
     depends_on: load
     trigger_rule: all_done
 ```
 
-- `trigger_rule`: `all_success` (default), `none_failed`, `all_done`, `one_failed`.
-- Exit code `99` berarti task di-skip. Pakai ini untuk percabangan.
-- `run` dijalankan dengan `bash -eo pipefail` di folder tempat file YAML berada.
-- Run dianggap gagal kalau ada task yang gagal, walaupun task cleanup setelahnya sukses.
+- `trigger_rule` is `all_success` (default), `none_failed`, `all_done` or `one_failed`.
+- Exit code `99` marks a task as skipped. Use it to branch.
+- `run` is executed with `bash -eo pipefail` in the folder that contains the YAML file.
+- With `catchup: false`, only the latest missed slot runs after downtime.
+- A run fails if any of its tasks failed, even when a later cleanup task succeeds.
 
-## Dari dalam task
+## Inside a task
 
 ```bash
 cronflow xcom push total 42
 cronflow xcom pull total --task extract
-cronflow xcom pull total --job job_lain
+cronflow xcom pull total --job other_job
 cronflow var get region
-cronflow wait job_lain [task] --same-day    # tunggu job lain sukses
+cronflow wait other_job [task] --same-day    # wait until another job succeeds
 ```
 
-Di Python: `import cronflow`, lalu `cronflow.xcom_push("rows", rows)`. Lihat `jobs/example_report`.
+In Python, `import cronflow` and call `cronflow.xcom_push("rows", rows)`. See `jobs/example_report` for a full example.
 
-Env yang tersedia: `CRONFLOW_JOB`, `CRONFLOW_TASK`, `CRONFLOW_RUN_ID`, `CRONFLOW_TRY`, `CRONFLOW_DS` (tanggal), `CRONFLOW_LOGICAL_DATE`, `CRONFLOW_CONF` (JSON dari tombol Trigger), `CRONFLOW_HOME`, `CRONFLOW_SHARED`, `CRONFLOW_URL`. Hook `on:` juga mendapat `CRONFLOW_EVENT`, `CRONFLOW_STATE`, `CRONFLOW_ERROR`.
+Every task gets these environment variables: `CRONFLOW_JOB`, `CRONFLOW_TASK`, `CRONFLOW_RUN_ID`, `CRONFLOW_RUN_KIND`, `CRONFLOW_TRY`, `CRONFLOW_DS` (the date), `CRONFLOW_LOGICAL_DATE`, `CRONFLOW_CONF` (JSON entered when triggering), `CRONFLOW_HOME`, `CRONFLOW_SHARED` and `CRONFLOW_URL`. `on:` hooks also get `CRONFLOW_EVENT`, `CRONFLOW_STATE` and `CRONFLOW_ERROR`.
 
-Untuk notifikasi Slack, tambahkan variabel `slack_webhook_url` di UI dan centang Encrypt.
+For Slack notifications, add a variable named `slack_webhook_url` in the UI and tick Encrypt.
 
-## Keamanan
+## Security
 
-Default hanya bisa diakses dari komputer sendiri. Sebelum mengubah `host`, set env `CRONFLOW_PASSWORD` (username bebas) dan pasang HTTPS di depannya. Variabel terenkripsi memakai AES-256-GCM dengan kunci di `data/secret.key` atau env `CRONFLOW_SECRET_KEY`. Kalau kunci hilang, isinya tidak bisa dibaca lagi.
+By default the server is only reachable from your own machine. Before changing `host`, set the `CRONFLOW_PASSWORD` environment variable (any username works) and put HTTPS in front of it.
+
+Encrypted variables use AES-256-GCM with the key in `data/secret.key`, or in the `CRONFLOW_SECRET_KEY` environment variable. If the key is lost, their values cannot be recovered.
