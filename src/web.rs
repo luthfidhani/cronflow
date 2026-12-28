@@ -199,17 +199,28 @@ async fn log(State(app): S, Path((run, task, attempt)): Path<(i64, String, i64)>
 }
 
 #[derive(Deserialize)]
-struct Scope { job: Option<String>, run: Option<i64>, task: Option<String> }
+struct Scope { job: Option<String>, run: Option<i64>, task: Option<String>, #[serde(default)] q: String, #[serde(default)] page: u32 }
+
+const PAGE_SIZE: u32 = 50; // keep in step with PAGE in ui/app.js
+
+/// One page of `SELECT {cols} FROM {from}`, plus the total number of matching rows.
+fn paged(app: &App, cols: &str, from: &str, order: &str, page: u32, p: &[&dyn rusqlite::ToSql]) -> Api {
+    let total = app.db.rows(&format!("SELECT COUNT(*) n FROM {from}"), p)?[0]["n"].clone();
+    let offset = u64::from(page) * u64::from(PAGE_SIZE);
+    let rows = app.db.rows(&format!("SELECT {cols} FROM {from} ORDER BY {order} LIMIT {PAGE_SIZE} OFFSET {offset}"), p)?;
+    Ok(Json(json!({"rows": rows, "total": total})))
+}
 
 async fn events(State(app): S, Query(q): Query<Scope>) -> Api {
-    Ok(Json(json!(app.db.rows("SELECT * FROM events WHERE (?1 IS NULL OR job_id=?1) AND (?2 IS NULL OR run_id=?2) AND (?3 IS NULL OR task_id=?3) ORDER BY id DESC LIMIT 300",
-        params![q.job, q.run, q.task])?)))
+    paged(&app, "*", "events WHERE (?1 IS NULL OR job_id=?1) AND (?2 IS NULL OR run_id=?2) AND (?3 IS NULL OR task_id=?3)", "id DESC",
+        q.page, params![q.job, q.run, q.task])
 }
 
 async fn xcoms(State(app): S, Query(q): Query<Scope>) -> Api {
-    Ok(Json(json!(app.db.rows("SELECT x.*, r.job_id, r.logical_date FROM xcoms x JOIN runs r ON r.id=x.run_id
-        WHERE (?1 IS NULL OR r.job_id=?1) AND (?2 IS NULL OR x.run_id=?2) AND (?3 IS NULL OR x.task_id=?3) ORDER BY x.created_at DESC LIMIT 500",
-        params![q.job, q.run, q.task])?)))
+    paged(&app, "x.*, r.job_id, r.logical_date", "xcoms x JOIN runs r ON r.id=x.run_id
+        WHERE (?1 IS NULL OR r.job_id=?1) AND (?2 IS NULL OR x.run_id=?2) AND (?3 IS NULL OR x.task_id=?3)
+        AND instr(lower(r.job_id || ' ' || x.task_id || ' ' || x.key), lower(?4))", "x.created_at DESC, x.run_id DESC, x.task_id, x.key",
+        q.page, params![q.job, q.run, q.task, q.q])
 }
 
 async fn delete_xcom(State(app): S, Path((run, task, key)): Path<(i64, String, String)>) -> Api {

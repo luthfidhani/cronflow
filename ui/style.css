@@ -98,6 +98,8 @@ td.when { white-space: nowrap; } td.when small { display: block; color: var(--mu
 .empty { padding: 44px 20px; text-align: center; color: var(--muted); }
 .empty b { color: var(--ink); display: block; font-size: 16px; }
 
+.pager { padding: 12px 14px; }
+
 /* the day: 12 hours back, 12 hours ahead, one block per run */
 .day { padding: 14px 18px 8px; margin-bottom: 20px; }
 .blocks { display: grid; grid-template-columns: repeat(144, minmax(0, 1fr)); align-items: end; height: 78px; margin-top: 8px; position: relative; border-bottom: 1px solid var(--line); }

@@ -100,6 +100,23 @@ const Loading = ({ error }) => error ? html`<${Empty} title="Could not load this
 const KV = ({ items }) => html`<dl class="kv">${items.filter(i => i && i[1] != null && i[1] !== '').map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`
 const When = ({ ms, now, href }) => html`<td class="when">${ms ? html`${href ? html`<a class="link" href=${href}>${fmt(ms)}</a>` : fmt(ms)}<small>${ago(ms, now)}</small>` : ''}</td>`
 
+const PAGE = 50 // keep in step with PAGE_SIZE in src/web.rs
+/** Page number that goes back to the first page when any of `keys` changes. */
+function usePage(...keys) {
+  const [page, set] = useState(0)
+  useEffect(() => set(0), keys)
+  return [page, set]
+}
+const slice = (rows, page) => rows.slice(page * PAGE, (page + 1) * PAGE)
+function Pager({ page, total, set }) {
+  const last = Math.max(0, Math.ceil(total / PAGE) - 1)
+  useEffect(() => { if (page > last) set(last) }, [page, last])
+  if (!last) return null
+  const go = d => e => { set(p => Math.min(last, Math.max(0, p + d))); e.currentTarget.closest('.panel, main').scrollIntoView() }
+  return html`<nav class="row pager" aria-label="Pages"><span class="muted push">${page * PAGE + 1} to ${Math.min(total, (page + 1) * PAGE)} of ${total}</span>
+    <button class="btn" disabled=${page === 0} onClick=${go(-1)}>Previous</button><button class="btn" disabled=${page >= last} onClick=${go(1)}>Next</button></nav>`
+}
+
 function Dialog() {
   const [d, set] = useState(null), ref = useRef(), [busy, setBusy] = useState(false)
   openDialog = set
@@ -157,6 +174,7 @@ function Home() {
   const [auto, setAuto] = useState(localStorage.auto !== 'off')
   const { data: d, error, reload } = useApi('/jobs', auto ? 5000 : 0)
   const [show, setShow] = useState('all'), [text, setText] = useState(''), [tag, setTag] = useState(''), [sort, setSort] = useState(['id', 1])
+  const [page, setPage] = usePage(show, text, tag, sort)
   if (!d) return html`<${Loading} error=${error} />`
   const now = Date.now()
   const kinds = {
@@ -182,7 +200,7 @@ function Home() {
     </div>
     <div class="panel scroll">${!d.jobs.length ? html`<${Empty} title="No jobs yet">Add a file such as <code>jobs/my_job.yaml</code>. It shows up here within a few seconds.<//>` : !jobs.length ? html`<${Empty} title="No jobs match">Change the filters or the search text.<//>` : html`<table>
       <thead><tr><th><span data-tip="Switch a job off to stop its schedule">On</span></th><${Th} k="id">Job<//><${Th} k="owner">Owner<//><th>Runs</th><th>Schedule</th><${Th} k="last">Last run<//><${Th} k="next">Next run<//><th>Tasks in last run</th><th>Actions</th></tr></thead>
-      <tbody>${jobs.map(j => html`<tr key=${j.id}>
+      <tbody>${slice(jobs, page).map(j => html`<tr key=${j.id}>
         <td><input type="checkbox" class="switch" checked=${!j.paused} aria-label="${j.id} active" onChange=${e => pause(j, e.target.checked)} /></td>
         <td><a class="jobname" href=${link(j.id)}>${j.id}</a> ${j.tags.map(t => html` <button class="chip" onClick=${() => setTag(t)}>${t}</button>`)}<br /><small class="muted">${j.description}</small></td>
         <td>${j.owner}</td>
@@ -195,6 +213,7 @@ function Home() {
           <button class="btn icon" aria-label="Trigger ${j.id}" data-tip="Trigger now" onClick=${() => act(() => api(`/jobs/${enc(j.id)}/trigger`, 'POST'), `${j.id} triggered`).then(reload)}><${Icon} d=${PLAY} /></button>${' '}
           <button class="btn icon danger" aria-label="Delete history of ${j.id}" data-tip="Delete history" onClick=${() => deleteHistory(j.id, reload)}><${Icon} d=${TRASH} /></button></td>
       </tr>`)}</tbody></table>`}</div>
+    <${Pager} page=${page} total=${jobs.length} set=${setPage} />
   </main>`
 }
 
@@ -482,36 +501,38 @@ function Logs({ run, task, inst, now }) {
   })}</pre>`
 }
 
-const TaskXcom = ({ run, task }) => html`<${XcomTable} query="?run=${run.id}&task=${enc(task.id)}" bare />`
-const JobEvents = ({ job, run, task }) => html`<${EventTable} query="?job=${enc(job.id)}${run ? `&run=${run.id}` : ''}${run && task ? `&task=${enc(task.id)}` : ''}" bare />`
+const TaskXcom = ({ run, task }) => html`<${XcomTable} query="run=${run.id}&task=${enc(task.id)}" bare />`
+const JobEvents = ({ job, run, task }) => html`<${EventTable} query="job=${enc(job.id)}${run ? `&run=${run.id}` : ''}${run && task ? `&task=${enc(task.id)}` : ''}" bare />`
 
 function XcomTable({ query, bare, filter = '' }) {
-  const { data, error, reload } = useApi('/xcoms' + query)
+  const [page, setPage] = usePage(query, filter)
+  const { data, error, reload } = useApi(`/xcoms?${query}&q=${enc(filter)}&page=${page}`)
   if (!data) return html`<${Loading} error=${error} />`
-  const rows = data.filter(x => `${x.job_id} ${x.task_id} ${x.key}`.toLowerCase().includes(filter.toLowerCase()))
-  if (!rows.length) return html`<${Empty} title=${filter ? 'No XComs match' : 'No XComs yet'}>${filter ? 'Change the search text.' : html`Share a value from a task with <code>cronflow xcom push key value</code>.`}<//>`
+  const { rows, total } = data
+  if (!total) return html`<${Empty} title=${filter ? 'No XComs match' : 'No XComs yet'}>${filter ? 'Change the search text.' : html`Share a value from a task with <code>cronflow xcom push key value</code>.`}<//>`
   const pretty = v => { try { return JSON.stringify(JSON.parse(v), null, 2) } catch { return v } }
   return html`<div class="scroll"><table><thead><tr><th>Key</th><th>Value</th>${!bare && html`<th>Job</th><th>Task</th><th>Run</th>`}<th>Saved</th><th></th></tr></thead><tbody>${rows.map(x => html`<tr key="${x.run_id}/${x.task_id}/${x.key}">
     <td><b>${x.key}</b></td><td><button class="link mono clip" style="text-align:left;display:block" onClick=${() => openDialog({ title: x.key, body: html`<pre class="code" style="max-height:60vh;overflow:auto">${pretty(x.value)}</pre>` })}>${x.value.slice(0, 200) || '(empty)'}</button></td>
     ${!bare && html`<td><a class="link" href=${link(x.job_id)}>${x.job_id}</a></td><td>${x.task_id}</td><td class="when"><a class="link" href=${link(x.job_id, { run: x.run_id, task: x.task_id, tab: 'xcom' })}>${fmt(x.logical_date)}</a></td>`}
     <td class="when">${fmt(x.created_at)}</td>
-    <td><button class="btn icon danger" aria-label="Delete ${x.key}" data-tip="Delete" onClick=${() => openDialog({ title: `Delete XCom ${x.key}?`, action: 'Delete', danger: true, body: html`<p>From ${x.job_id}, task ${x.task_id}.</p>`, submit: () => act(() => api(`/xcoms/${x.run_id}/${enc(x.task_id)}/${enc(x.key)}`, 'DELETE'), 'XCom deleted').then(ok => { reload(); return ok }) })}><${Icon} d=${TRASH} /></button></td></tr>`)}</tbody></table></div>`
+    <td><button class="btn icon danger" aria-label="Delete ${x.key}" data-tip="Delete" onClick=${() => openDialog({ title: `Delete XCom ${x.key}?`, action: 'Delete', danger: true, body: html`<p>From ${x.job_id}, task ${x.task_id}.</p>`, submit: () => act(() => api(`/xcoms/${x.run_id}/${enc(x.task_id)}/${enc(x.key)}`, 'DELETE'), 'XCom deleted').then(ok => { reload(); return ok }) })}><${Icon} d=${TRASH} /></button></td></tr>`)}</tbody></table></div><${Pager} page=${page} total=${total} set=${setPage} />`
 }
 
 function EventTable({ query = '', bare }) {
-  const { data, error } = useApi('/events' + query)
+  const [page, setPage] = usePage(query)
+  const { data, error } = useApi(`/events?${query}&page=${page}`)
   if (!data) return html`<${Loading} error=${error} />`
-  if (!data.length) return html`<${Empty} title="Nothing here yet">Triggers, clears, failures and notifications are listed here.<//>`
-  return html`<div class="scroll"><table><thead><tr><th>Time</th><th>Event</th>${!bare && html`<th>Job</th>`}<th>Task</th><th>Details</th></tr></thead><tbody>${data.map(e => html`<tr key=${e.id}>
+  if (!data.total) return html`<${Empty} title="Nothing here yet">Triggers, clears, failures and notifications are listed here.<//>`
+  return html`<div class="scroll"><table><thead><tr><th>Time</th><th>Event</th>${!bare && html`<th>Job</th>`}<th>Task</th><th>Details</th></tr></thead><tbody>${data.rows.map(e => html`<tr key=${e.id}>
     <td class="when">${fmt(e.at)}</td><td style="white-space:nowrap">${STATES[e.event] || e.event}</td>${!bare && html`<td><a class="link" href=${link(e.job_id, { run: e.run_id })}>${e.job_id}</a></td>`}
-    <td>${e.task_id && e.run_id ? html`<a class="link" href=${link(e.job_id, { run: e.run_id, task: e.task_id, tab: 'logs' })}>${e.task_id}</a>` : e.task_id}</td><td style="overflow-wrap:anywhere">${e.detail}</td></tr>`)}</tbody></table></div>`
+    <td>${e.task_id && e.run_id ? html`<a class="link" href=${link(e.job_id, { run: e.run_id, task: e.task_id, tab: 'logs' })}>${e.task_id}</a>` : e.task_id}</td><td style="overflow-wrap:anywhere">${e.detail}</td></tr>`)}</tbody></table></div><${Pager} page=${page} total=${data.total} set=${setPage} />`
 }
 
 // ---------- other pages ----------
 const Page = ({ title, note, side, children }) => html`<main><div class="row" style="margin-bottom:16px"><div><h1>${title}</h1>${note && html`<p class="muted">${note}</p>`}</div><span class="push row">${side}</span></div>${children}</main>`
 
 function Variables() {
-  const { data, error, reload } = useApi('/variables'), [text, setText] = useState('')
+  const { data, error, reload } = useApi('/variables'), [text, setText] = useState(''), [page, setPage] = usePage(text)
   const edit = v => openDialog({
     title: v ? `Edit ${v.key}` : 'Add variable', action: 'Save',
     body: html`${!v && html`<label class="f">Key<input class="input mono" name="key" required pattern="[A-Za-z0-9_.\\-]+" title="Letters, digits, _ - and ." autofocus /></label>`}
@@ -525,14 +546,14 @@ function Variables() {
   return html`<${Page} title="Variables" note=${html`Use one in a job with <code>${'{{ var.key }}'}</code> under env, or <code>cronflow var get key</code>.`}
     side=${html`<input class="input" type="search" placeholder="Search variables" aria-label="Search variables" value=${text} onInput=${e => setText(e.target.value)} /><button class="btn primary" onClick=${() => edit()}>Add variable</button>`}>
     <div class="panel scroll">${!data ? html`<${Loading} error=${error} />` : !rows.length ? html`<${Empty} title=${data.length ? 'No variables match' : 'No variables yet'}>${data.length ? 'Change the search text.' : 'Add one to share a setting or a secret between jobs.'}<//>` : html`<table>
-      <thead><tr><th>Key</th><th>Value</th><th>Description</th><th>Updated</th><th></th></tr></thead><tbody>${rows.map(v => html`<tr key=${v.key}>
+      <thead><tr><th>Key</th><th>Value</th><th>Description</th><th>Updated</th><th></th></tr></thead><tbody>${slice(rows, page).map(v => html`<tr key=${v.key}>
         <td><b>${v.key}</b></td><td>${v.encrypted ? html`<span class="chip">Encrypted</span>` : html`<div class="mono clip">${v.value}</div>`}</td><td>${v.description}</td><td class="when">${fmt(v.updated_at)}</td>
-        <td style="white-space:nowrap;text-align:right"><button class="btn" aria-label="Edit ${v.key}" onClick=${() => edit(v)}>Edit</button> <button class="btn danger" aria-label="Delete ${v.key}" onClick=${() => remove(v)}>Delete</button></td></tr>`)}</tbody></table>`}</div><//>`
+        <td style="white-space:nowrap;text-align:right"><button class="btn" aria-label="Edit ${v.key}" onClick=${() => edit(v)}>Edit</button> <button class="btn danger" aria-label="Delete ${v.key}" onClick=${() => remove(v)}>Delete</button></td></tr>`)}</tbody></table>`}</div><${Pager} page=${page} total=${rows?.length || 0} set=${setPage} /><//>`
 }
 
 function Xcoms() {
   const [text, setText] = useState('')
-  return html`<${Page} title="XComs" note="Values that tasks share with each other. Latest 500." side=${html`<input class="input" type="search" placeholder="Search job, task or key" aria-label="Search XComs" value=${text} onInput=${e => setText(e.target.value)} />`}><div class="panel"><${XcomTable} query="" filter=${text} /></div><//>`
+  return html`<${Page} title="XComs" note="Values that tasks share with each other." side=${html`<input class="input" type="search" placeholder="Search job, task or key" aria-label="Search XComs" value=${text} onInput=${e => setText(e.target.value)} />`}><div class="panel"><${XcomTable} query="" filter=${text} /></div><//>`
 }
 
 function Config() {
@@ -560,7 +581,7 @@ function App() {
     <nav aria-label="Main">${nav.map(([k, n, h]) => html`<a href=${h} aria-current=${page === k || (k === 'home' && page === 'job') ? 'page' : null}>${n}</a>`)}</nav>
     <div class="end"><${Clock} /><button onClick=${flip}>${theme === 'dark' ? 'Light' : 'Dark'} theme</button></div></header>
   ${page === 'job' ? html`<${JobPage} key=${path[1]} id=${path[1]} q=${q} />` : page === 'variables' ? html`<${Variables} />` : page === 'xcoms' ? html`<${Xcoms} />` : page === 'config' ? html`<${Config} />`
-    : page === 'events' ? html`<${Page} title="Event log" note="Latest 300 events."><div class="panel"><${EventTable} /></div><//>` : html`<${Home} />`}
+    : page === 'events' ? html`<${Page} title="Event log" note="Newest first."><div class="panel"><${EventTable} /></div><//>` : html`<${Home} />`}
   <${Dialog} /><${Toast} />`
 }
 await api('/config').then(c => { tz = c.scheduler.timezone }).catch(() => {})
