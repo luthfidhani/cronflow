@@ -72,6 +72,61 @@ tasks:
 - With `catchup: false`, only the latest missed slot runs after downtime.
 - A run fails if any of its tasks failed, even when a later cleanup task succeeds.
 
+## Passing parameters
+
+Set parameters in YAML, read them in your code, and hand the result to the next task:
+
+```yaml
+# jobs/sales/job.yaml
+schedule: "0 7 * * *"
+env:
+  REGION: jakarta              # shared by every task in this job
+tasks:
+  extract:
+    run: python3 extract.py --limit 3
+    env:
+      PARAMS: {min_amount: 100, products: [tea, coffee, honey]}
+  report:
+    run: python3 report.py
+    depends_on: extract
+```
+
+```python
+# jobs/sales/extract.py
+import argparse, json, os
+import cronflow
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--limit", type=int)
+args = parser.parse_args()
+
+region = os.environ["REGION"]
+params = json.loads(os.environ["PARAMS"])
+params.update(cronflow.conf())     # values entered when triggering win
+
+rows = [{"product": p, "amount": params["min_amount"] + i} for i, p in enumerate(params["products"])][:args.limit]
+print(region, rows)
+cronflow.xcom_push("rows", rows)
+```
+
+```python
+# jobs/sales/report.py
+import cronflow
+
+rows = cronflow.xcom_pull("rows", task="extract", as_json=True)
+print("Total:", sum(r["amount"] for r in rows))
+```
+
+| You need | Use |
+|---|---|
+| A simple value | `env:` on the job or task. It arrives as text, so convert numbers yourself |
+| A list or object | `env:` as well. It arrives as JSON |
+| A command-line argument | Write it in `run:`, for example `--limit 3` or `--region "$REGION"` |
+| A different value for one run | **Trigger** with JSON, then read `cronflow.conf()` or `CRONFLOW_CONF` |
+| A password or token | `"{{ var.name }}"` in `env:` (it does not work in `run:`) |
+
+XComs are meant for small values. For large data, write a file or table and pass its path or name.
+
 ## Inside a task
 
 ```bash
