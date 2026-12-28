@@ -2,6 +2,8 @@
 
 A lightweight, Airflow-style scheduler: one Rust binary, SQLite, and a built-in web UI. Jobs are written in YAML, and each task runs any program you like (Bash, Python, Go, and so on).
 
+![Home page: a timeline of past and planned runs above the list of jobs](docs/home.png)
+
 ```bash
 cargo build --release
 ./target/release/cronflow check   # validate every job
@@ -9,6 +11,22 @@ cargo build --release
 ```
 
 Run it from the project folder, or set `CRONFLOW_HOME`. Requires `bash` (macOS or Linux). The bundled examples also use Python 3 and Go.
+
+## Screenshots
+
+Taken with demo data.
+
+**Job graph and run history.** Pick any task to clear it, mark it, or see what blocked it.
+
+![Job page with the run grid on the left and the task graph on the right](docs/graph.png)
+
+**Logs.** One log per attempt, updated live while the task runs.
+
+![Log of a Go task inside the example report job](docs/logs.png)
+
+**Task durations,** in the light theme.
+
+![Line chart with the duration of each task over the last 25 runs](docs/durations.png)
 
 ## Layout
 
