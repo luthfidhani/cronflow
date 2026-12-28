@@ -1,0 +1,22 @@
+# Central config. Reloaded automatically, except host and port.
+host: 127.0.0.1        # set CRONFLOW_PASSWORD before exposing this to a network
+port: 8080
+# base_url: https://cronflow.example.com   # used for links in notifications
+timezone: Asia/Jakarta
+parallelism: 16        # tasks running at the same time, across all jobs
+
+# Available to every task. Read secrets from Variables, don't write them here.
+env:
+  APP_ENV: local
+  # DB_PASSWORD: "{{ var.db_password }}"
+
+defaults:
+  retries: 0
+  retry_delay: 1m
+  # timeout: 1h
+
+# Commands to run on state changes. A job can override these with its own `on:`.
+on:
+  task_failure: slack.py
+  # job_failure: slack.py
+  # job_success: slack.py

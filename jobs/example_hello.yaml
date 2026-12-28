@@ -1,0 +1,8 @@
+description: Smallest possible job
+owner: data
+tags: [example]
+schedule: "*/10 * * * *"
+
+tasks:
+  say_hello:
+    run: echo "Hello from $CRONFLOW_JOB, run for $CRONFLOW_LOGICAL_DATE"

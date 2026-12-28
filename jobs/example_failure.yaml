@@ -1,0 +1,18 @@
+description: Always fails, to show retries, alerts and cleanup. Trigger it by hand
+owner: data
+tags: [example]
+
+tasks:
+  flaky:
+    run: |
+      echo "Attempt $CRONFLOW_TRY"
+      ls /does/not/exist
+    retries: 1
+    retry_delay: 3s
+  never_reached:
+    run: echo "blocked by flaky"
+    depends_on: flaky
+  cleanup:
+    run: echo "always runs, even after a failure"
+    depends_on: flaky
+    trigger_rule: all_done

@@ -1,0 +1,33 @@
+description: Bash, Python and Go tasks that branch, merge and share data
+owner: data
+tags: [example, report]
+schedule: "0 7 * * *"
+
+env:
+  REPORT_NAME: sales
+
+defaults:
+  retries: 1
+  retry_delay: 10s
+  timeout: 5m
+
+tasks:
+  extract:
+    run: python3 extract.py
+
+  total:
+    run: python3 total.py
+    depends_on: extract
+
+  top_product:
+    run: go run top_product.go
+    depends_on: extract
+
+  weekend_note:
+    run: bash weekend_note.sh      # exits 99 on weekdays, which marks it as skipped
+    depends_on: extract
+
+  publish:
+    run: python3 publish.py
+    depends_on: [total, top_product, weekend_note]
+    trigger_rule: none_failed      # skipped parents are fine

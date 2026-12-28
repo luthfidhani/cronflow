@@ -1,0 +1,13 @@
+description: Waits for example_report on the same day, then reads its result
+owner: data
+tags: [example]
+schedule: "0 7 * * *"
+
+tasks:
+  wait_for_report:
+    run: cronflow wait example_report publish --same-day --timeout 1800
+  use_summary:
+    run: |
+      summary=$(cronflow xcom pull summary --job example_report)
+      echo "The report said: $summary"
+    depends_on: wait_for_report
